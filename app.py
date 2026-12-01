@@ -29,7 +29,7 @@ import streamlit as st  # noqa: E402
 from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 
 from config import ROOT, load_config, resolve_config  # noqa: E402
-from data_engine.dataset_loader import is_processed, load_dataset, load_metadata  # noqa: E402
+from data_engine.dataset_loader import export_processed, is_processed, load_dataset, load_metadata  # noqa: E402
 from data_engine.spectral_analysis import calculate_cva  # noqa: E402
 from data_engine.graph_algorithms import search_grid  # noqa: E402
 from mesa_system.investigation_model import CLASS_NAMES, run_full_investigation  # noqa: E402
@@ -308,12 +308,32 @@ def load_scene(source_key: str, data_dir: str, seed: int):
 
 def scene_source(choice: str, seed: int):
     if choice.startswith("Hermiston"):
-        processed = ROOT / "dataset" / "processed"
+        cfg = load_config()
+        processed = ROOT / cfg["dataset"]["processed_dir"]
         if is_processed(processed):
-            return "hermiston", processed
-        return None, None
+            return "hermiston", processed, None
+
+        raw = ROOT / cfg["dataset"]["raw_dir"]
+        if raw.exists() and any(raw.rglob("*.mat")):
+            try:
+                with st.spinner("Preparing the local Hermiston MAT files ..."):
+                    export_processed(
+                        raw,
+                        processed,
+                        cfg["dataset"]["expected_bands"],
+                        cfg["dataset"]["mat_keys"],
+                    )
+                return "hermiston", processed, None
+            except Exception as exc:
+                return None, None, f"Could not prepare the raw dataset at {raw}: {exc}"
+
+        return None, None, (
+            f"No prepared arrays were found at {processed}, and no MATLAB files were found under {raw}. "
+            "This app copy cannot access the local dataset. Run it from the project folder that contains "
+            "your dataset, or prepare/copy the data into dataset/processed."
+        )
     demo = ensure_demo_dataset(ROOT / "dataset" / "demo", resolve_config({"random_seed": seed}))
-    return "demo", demo
+    return "demo", demo, None
 
 
 # ------------------------------------------------------------------ sidebar
@@ -326,11 +346,10 @@ with st.sidebar:
         index=0,
     )
     seed = st.number_input("Random seed", value=int(base_cfg["random_seed"]), step=1)
-    source_key, data_dir = scene_source(choice, int(seed))
+    source_key, data_dir, source_error = scene_source(choice, int(seed))
     if source_key is None:
-        st.warning("Hermiston not prepared yet. Run `python prepare_dataset.py` first. "
-                   "Showing the demo scene until then.")
-        source_key, data_dir = scene_source("Demo", int(seed))
+        st.warning(source_error or "Hermiston is unavailable. Showing the demo scene.")
+        source_key, data_dir, _ = scene_source("Demo", int(seed))
 
     st.markdown('<div class="side-title">Detective settings</div>', unsafe_allow_html=True)
     st.caption("Proposed starting values. Move them to see how each decision changes.")
