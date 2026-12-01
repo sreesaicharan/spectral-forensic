@@ -1,0 +1,10 @@
+# Tested with Python 3.12
+mesa>=3.0,<3.3
+numpy>=1.26
+scipy>=1.11
+pandas>=2.1
+matplotlib>=3.8
+PyWavelets>=1.5
+streamlit>=1.37
+# Only needed if Hermiston is a MATLAB v7.3 (HDF5) file:
+# h5py>=3.10

@@ -1,0 +1,17 @@
+{
+  "name": "Demo scene (synthetic)",
+  "sensor": "none: generated in code",
+  "shape_height_width_bands": [
+    120,
+    120,
+    60
+  ],
+  "total_pixels": 14400,
+  "changed_pixels": 1281,
+  "class_counts": {
+    "0": 13119,
+    "1": 1281
+  },
+  "description": "Two designed changes (vegetation to soil; a disc to built-up) plus a 2% illumination gain.",
+  "is_synthetic": true
+}

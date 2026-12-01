@@ -1,0 +1,32 @@
+{
+  "random_seed": 42,
+  "dataset": {
+    "processed_dir": "dataset/processed",
+    "raw_dir": "dataset/raw/hermiston",
+    "demo_dir": "dataset/demo",
+    "expected_bands": 242,
+    "mat_keys": null
+  },
+  "spectral": { "candidate_k": 1.5 },
+  "wavelet": { "name": "haar", "level": 2 },
+  "temporal": { "k": 1.0 },
+  "spatial": { "change_k": 1.0, "component_scale": 8.0 },
+  "decision": {
+    "weights": { "spectral": 0.30, "wavelet": 0.20, "temporal": 0.20, "spatial": 0.20, "noise": 0.10 },
+    "genuine_min": 0.45,
+    "uncertain_min": 0.30,
+    "noise_high": 0.60,
+    "strong_spatial": 0.50,
+    "conflict_max": 0.30,
+    "count_uncertain_as_change": false
+  },
+  "baseline": { "k": 2.0 },
+  "enabled_agents": ["spectral", "wavelet", "temporal", "spatial", "noise"],
+  "display_bands_fraction": [0.8, 0.5, 0.2],
+  "experiments": {
+    "gaussian_sigma_fraction": 0.05,
+    "impulse_fraction": 0.01,
+    "modification_size_fraction": 0.2,
+    "modification_band_scale": 0.5
+  }
+}

@@ -1,0 +1,35 @@
+# Python bytecode and local caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments and package-manager caches
+.venv/
+venv/
+ENV/
+.uv-cache/
+
+# Local secrets and environment settings
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Downloaded or prepared real datasets (keep the small demo dataset tracked)
+dataset/raw/
+dataset/processed/
+
+# Generated maps, metrics, and reports (regenerate with main.py)
+results/
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
