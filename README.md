@@ -1,225 +1,190 @@
-# 🛰️ Spectral Forensics
+# Spectral Forensics
 
-**A multi-agent framework that investigates *why* a satellite scene changed, not just *whether* it changed.**
+Spectral Forensics compares two hyperspectral images of the same location and produces an evidence-based change map. Five specialist Mesa agents analyze different signals; a sixth agent combines their evidence into a verdict. When evidence is mixed, the system can label a candidate as uncertain instead of forcing a confident classification.
 
-Two satellite images of the same place, taken on different dates, are compared pixel by pixel. A conventional change detector says "something changed here". This project asks six software agents to investigate: is it a real change in the material, a broad structural change, a sharp disturbance, or just noise? The agents write their findings to a shared record, and a Decision Agent gives a verdict. When the evidence conflicts, the system says **uncertain** rather than guessing.
+The project uses classical signal-processing methods and explicit decision rules. It does not train a machine-learning classifier. Its evidence support score is not a calibrated probability.
 
----
+## Features
 
-## 1. Run the demo (3 commands, no download needed)
+- A Streamlit interface for exploring the scene, agent evidence, verdicts, graph searches, and experiments.
+- A built-in synthetic scene with reference labels, so the project can run without downloading a real dataset.
+- Loading and preprocessing for compatible NumPy and MATLAB hyperspectral datasets.
+- Six Mesa agent roles: Spectral, Wavelet, Temporal, Spatial, Noise, and Decision.
+- Evidence baselines, agent ablations, controlled noise experiments, metrics, plots, and reports.
+- Graph algorithms for connected change regions and evidence-map route exploration.
+
+## Quick start
+
+Use Python 3.12 or another version supported by the packages in `requirements.txt`.
+
+Create and activate a virtual environment, then install the dependencies:
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate              # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-python tests/test_pipeline.py          # 14 tests should pass
-streamlit run app.py                   # opens the mission-control app in your browser
 ```
 
-The app uses a **synthetic demo scene** with a known answer key, so you can explore it before the real data is ready.
+Windows PowerShell:
 
-To regenerate the full results on the demo scene, including the experiment suite:
+```powershell
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+macOS or Linux:
+
+```bash
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Start the app from the project directory:
+
+```bash
+python -m streamlit run app.py
+```
+
+The app starts with the included synthetic demo. No Hermiston download is needed for the demo. To run the command-line pipeline and the experiment suite:
 
 ```bash
 python main.py --synthetic --experiments
 ```
 
-Outputs go to `results/`: maps (`.png` and `.npy`), `metrics.csv`, `experiment_metrics.csv`, and Markdown reports.
-
----
-
-## 2. Use the real Hermiston dataset
-
-The Hermiston dataset is published by CITIUS (Universidade de Santiago de Compostela) under CC BY 4.0: **https://citius.usc.es/t/17**. Download the Hermiston scene from that page. It contains two Hyperion images (2004 and 2007) of 390 × 200 pixels with 242 bands, plus a reference change map with five change classes. Its readme lists the variable names inside the file.
-
-### Option A: Prepare the data in Google Colab (recommended, as planned)
-
-1. Open `colab/prepare_hermiston_colab.py` in Colab (File → Upload notebook, or paste the cells).
-2. Run the cells in order. Upload the Hermiston `.mat` file when asked (Cell 2).
-3. Check the printed shapes and class counts (Cell 3 and Cell 5). They should match 390 × 200 × 242.
-4. Cell 8 downloads `hermiston_processed.zip`. Unzip it into `dataset/processed/` in this project.
-
-### Option B: Prepare the data locally
+The tests use small synthetic inputs and do not require the Hermiston dataset:
 
 ```bash
-# put the downloaded .mat file in dataset/raw/hermiston/
-python prepare_dataset.py
+python tests/test_pipeline.py
 ```
 
-This writes `hermiston_t1.npy`, `hermiston_t2.npy`, `ground_truth.npy` and `metadata.json` to `dataset/processed/`. It also prints an inspection report.
+Generated maps, metrics, and reports are written under `results/`. They are excluded from Git and can be regenerated with the command above.
 
-### If the variable names are not detected
+## Using the Hermiston dataset
 
-Open the readme that comes with the dataset, find the variable names, and set them in `config.json`:
+The Hermiston hyperspectral change-detection dataset is published by CITIUS at [the dataset page](https://citius.usc.es/t/17) under CC BY 4.0. It contains Hyperion observations from 2004 and 2007 and a reference change map. The loader expects two image cubes and a matching reference map.
 
-```json
-"mat_keys": { "t1": "NAME_OF_2004_CUBE", "t2": "NAME_OF_2007_CUBE", "ground_truth": "NAME_OF_MAP" }
-```
+### Prepare the dataset locally
 
-### Run the investigation on Hermiston
+1. Download the dataset and place its MATLAB `.mat` file under `dataset/raw/hermiston/`.
+2. If automatic variable detection cannot identify the arrays, set their names in `config.json`:
 
-```bash
-python main.py --experiments           # uses dataset/processed automatically
-streamlit run app.py                   # choose "Hermiston dataset" in the sidebar
-```
+   ```json
+   "mat_keys": {
+     "t1": "NAME_OF_2004_CUBE",
+     "t2": "NAME_OF_2007_CUBE",
+     "ground_truth": "NAME_OF_MAP"
+   }
+   ```
 
----
+3. Prepare the NumPy files:
 
-## 3. What the agents do
+   ```bash
+   python prepare_dataset.py
+   ```
 
-| Agent | Question it answers | Mathematics |
+The prepared cubes and reference map are saved under `dataset/processed/`, which is excluded from Git because real datasets can be large. MATLAB v7.3 files may require the optional `h5py` dependency.
+
+To use the prepared data, run `python main.py --experiments` or select the Hermiston dataset in the app.
+
+## The six agents
+
+| Agent | Responsibility | Main methods |
 |---|---|---|
-| 🌈 **Spectral** | Did the material's colour signature change? | SAM (angle) and CVA (magnitude), fused |
-| 🌊 **Wavelet** | Is the change broad or sharp? | Discrete wavelet transform (PyWavelets, Haar, 2 levels) |
-| ⏳ **Temporal** | Is the difference between the two dates substantial? | Logistic score on standardised change |
-| 🧩 **Spatial** | Are candidate pixels part of a coherent region? | BFS connected components on a four-connected pixel grid |
-| 📡 **Noise** | Could this be a disturbance? | Average of four clues: isolation, sharp detail, local inconsistency, weak spectral support |
-| ⚖️ **Decision** | What is the verdict? | Weighted support score G, then rules with an explicit "uncertain" class |
+| Spectral | Measures spectral direction and magnitude differences. | Spectral Angle Mapper (SAM), Change Vector Analysis (CVA) |
+| Wavelet | Describes broad and fine-scale change patterns. | Discrete Wavelet Transform (DWT) |
+| Temporal | Scores the size of the difference between the two dates. | Standardized temporal difference |
+| Spatial | Measures whether candidate pixels form connected regions. | Breadth-First Search (BFS) connected components |
+| Noise | Estimates whether a candidate looks like a disturbance. | Isolation, high-frequency share, local inconsistency, and weak spectral support |
+| Decision | Combines evidence, checks disagreement, and assigns a verdict. | Weighted evidence support and explicit decision rules |
 
-### Decision rule
+The agents write named evidence maps to a shared `EvidenceManager`. Ground-truth labels are kept outside the Mesa model and used only for evaluation.
 
+### Decision outputs
+
+For candidate pixels, the Decision Agent computes an evidence support score:
+
+```text
+G = 0.30 S + 0.20 W + 0.20 T + 0.20 P + 0.10 (1 - N)
 ```
-G = 0.30·S + 0.20·W + 0.20·T + 0.20·P + 0.10·(1 − N)
-```
 
-Verdicts for candidate pixels:
+Here, `S`, `W`, `T`, and `P` are spectral, wavelet, temporal, and spatial evidence; `N` is noise suspicion. The weights and thresholds are configurable. They are proposed starting values, not learned parameters.
 
-| Verdict | When |
-|---|---|
-| 1 Genuine change | G ≥ 0.45 and the agents agree |
-| 2 Noise-suspected | N ≥ 0.60 and spatial support < 0.50 |
-| 3 Uncertain / conflicting | the agents disagree, or G is between 0.30 and 0.45 |
-| 0 No change | weak evidence, no disagreement |
+The classification map uses four labels:
 
-Important: G is an **evidence support score**, not a probability. Do not present it as "82% likely" unless it has been calibrated and validated.
+| Code | Verdict |
+|---:|---|
+| 0 | No change |
+| 1 | Genuine-change evidence |
+| 2 | Noise-suspected |
+| 3 | Uncertain or conflicting evidence |
 
----
+`G` is an evidence score, not a probability. It should not be described as a likelihood percentage unless it has been calibrated and validated for that interpretation.
 
-## 4. The experiments (what you show the faculty)
+## Graph algorithms
 
-| Scenario | What changes | Ground truth |
-|---|---|---|
-| A · Original | nothing added | the reference map |
-| B · Gaussian noise | sensor-like noise added to date 2 | unchanged (every flag is a false alarm) |
-| C · Impulse noise | random extreme pixels added | unchanged |
-| D · Planted change | a known spectral modification in an unchanged area | reference map + the planted patch |
-| E · Noise + planted | noise on top of D | as in D |
+Pixels are represented as nodes in an implicit four-connected grid. Neighbours are generated as needed rather than stored as a large adjacency list.
 
-Each scenario is run with the **baseline** (SAM+CVA threshold, no agents) and with **ablation levels A to D**, which remove agents one at a time. This shows whether each agent earns its place.
+- **BFS** groups adjacent candidate pixels into connected components. Component size contributes to the Spatial Agent's support score; isolated candidates receive zero support.
+- **DFS** explores a route by following one branch before backtracking.
+- **Dijkstra** and **Uniform-Cost Search (UCS)** find a minimum-cost route using edge costs derived from the evidence map. High-support areas have lower traversal costs.
+- **A\*** uses the same route cost and a grid-distance heuristic to guide search toward the destination.
 
-Metrics: precision, recall, F1, accuracy, false-positive rate, plus evidence separation per channel.
+The Graph Explorer tab lets users choose two pixels and inspect a route. These path searches are diagnostic visualizations; they do not change the Decision Agent's verdict. A route through high evidence is not, by itself, proof that a real-world event propagated along that path.
 
-Run them with `python main.py --experiments`, or press the button in the app's **Experiment lab** tab.
+## Experiments and evaluation
 
----
+The experiment suite compares the multi-agent system with a conventional SAM/CVA baseline. It includes the original scene and controlled perturbations such as Gaussian noise, impulse noise, and planted spectral changes. Ablation runs disable agents to examine how each evidence channel affects results.
 
-## 5. Graph algorithms
+Reported metrics include precision, recall, F1 score, accuracy, and false-positive rate. The project also reports evidence separation between reference change and unchanged pixels. Ground truth is used only for scoring, never as an input to the agents.
 
-Pixels are nodes in an implicit four-connected grid graph. Neighbours are
-generated during search, so the program does not store a large adjacency list.
+Run the suite with `python main.py --experiments` or from the app's Experiment Lab tab. Synthetic results demonstrate behavior on the generated scene; they do not establish performance on real satellite imagery.
 
-- **BFS** groups adjacent candidate pixels into connected components. This
-  contributes to the Spatial Agent's evidence: larger candidate regions
-  receive stronger support, while isolated candidates receive zero support.
-- **DFS** explores a route by following one branch deeply before backtracking.
-- **Dijkstra** and **UCS** find a minimum-cost route using edge costs derived
-  from the final evidence-support map. High-support areas have lower traversal
-  cost. UCS is included to compare with Dijkstra.
-- **A\*** uses the same weighted route cost and a grid-distance heuristic to
-  guide its search toward the destination.
+## Project structure
 
-The app's **Graph explorer** tab lets you select two pixels and compare these
-searches. Apart from BFS component support used by the Spatial Agent, route
-searches are diagnostic visualizations and do not change the Decision Agent's
-classification. A shortest route is not treated as proof that a real-world
-change propagated along it.
-
-## 6. Project structure
-
-```
+```text
 spectral-forensics/
-├── app.py                    Streamlit mission-control app
-├── main.py                   full pipeline from the command line
-├── prepare_dataset.py        raw .mat -> processed .npy (the "Colab step" locally)
-├── config.py / config.json   every threshold in one place
-├── data_engine/              Module 1: dataset + mathematics (Person 1)
-│   ├── dataset_loader.py     load .mat / .npy, export processed data
-│   ├── preprocessing.py      validation, NaN handling, normalisation
-│   ├── spectral_analysis.py  SAM, CVA
-│   ├── wavelet_analysis.py   DWT evidence
-│   ├── temporal_analysis.py  temporal evidence
-│   ├── spatial_analysis.py   graph connected-component support
-│   └── graph_algorithms.py   BFS/DFS/Dijkstra/UCS/A* on implicit pixel grids
-├── mesa_system/              Module 2: Mesa agents (Person 2)
-│   ├── investigation_model.py  create_model / run_investigation / get_investigation_results
-│   ├── evidence_manager.py   the shared investigation record
-│   └── agents/               six agents, one file each
-├── research_module/          Module 3: experiments (Person 3)
-│   ├── synthetic_generator.py  demo scene + controlled perturbations
-│   ├── baseline.py           conventional comparison
-│   ├── evaluation.py         precision, recall, F1, FPR
-│   ├── ablation.py           agent removal study
-│   ├── visualization.py      all figures
-│   ├── report_generator.py   Markdown reports
-│   └── run_experiments.py    the full experiment suite
-├── tests/test_pipeline.py    14 tests, no dataset required
-├── colab/prepare_hermiston_colab.py   Colab notebook (cell by cell)
-├── dataset/                  raw/ and processed/ go here
-└── results/                  generated outputs
+├── app.py                    Streamlit interface
+├── main.py                   command-line pipeline
+├── config.py / config.json   defaults and experiment settings
+├── data_engine/              data loading, preprocessing, and evidence calculations
+├── mesa_system/              Mesa model, evidence manager, and six agents
+├── research_module/          baselines, evaluation, experiments, and plots
+├── tests/                    tests using synthetic arrays
+├── colab/                    optional Hermiston preparation workflow
+├── dataset/demo/             small included synthetic dataset
+├── dataset/raw/              local real dataset files (not tracked by Git)
+├── dataset/processed/        prepared real dataset files (not tracked by Git)
+└── results/                  generated outputs (not tracked by Git)
 ```
 
----
+## Configuration and reproducibility
 
-## 7. How the three modules fit together (team plan)
+Set evidence thresholds, enabled agents, random seeds, and experiment parameters in `config.json`. The `config.py` defaults are used when a setting is omitted. Evaluation labels are not used to tune the pipeline automatically; document any manual parameter changes when reporting results.
 
-| Person | Owns | Works from |
-|---|---|---|
-| Person 1 · Mathematical engineer | `data_engine/` and the Colab preparation | the function contract below |
-| Person 2 · Multi-agent engineer | `mesa_system/` and integration of `main.py` | mock functions until Person 1 merges |
-| Person 3 · Research engineer | `research_module/` and the report | `get_investigation_results()` output |
+## Limitations
 
-**Shared contract (agreed before coding):**
-
-- Cubes are NumPy `float32` arrays shaped `(height, width, bands)`.
-- Evidence maps are shaped `(height, width)` and normalised to `[0, 1]`.
-- Ground truth is a separate array and is **never** passed to the agents.
-- Every module is tested alone with `python tests/test_pipeline.py`.
-
-**Merge order:** Person 1 first, then Person 2, then Person 3. The integration owner runs `python main.py --experiments` on day 2 evening, not day 3.
-
----
-
-## 8. Parameters (proposed starting values)
-
-Every threshold is in `config.json`. None of them were tuned on the ground-truth labels, so the evaluation stays independent. To change them honestly: decide on a rule, record it in the report, and report the result on data you did not tune on.
-
----
-
-## 9. Limitations (say these before the faculty asks)
-
-- Two acquisition dates show that a difference exists. They cannot show how long the change lasted or what caused it.
-- High-frequency energy is not automatically noise. Field boundaries are sharp too.
-- Without extra sensor metadata or reference observations, some disturbance causes cannot be told apart.
-- Hermiston's five change classes are merged into binary change / no change for the primary evaluation.
-- The synthetic demo is designed by us, so its results show that the pipeline works, not how it performs on real scenes.
+- Two dates show that the observations differ; they do not reveal how long a change lasted or establish its cause.
+- High-frequency detail can come from real boundaries as well as noise.
+- Some sensor or atmospheric disturbances cannot be distinguished from real changes without additional metadata or observations.
+- The primary evaluation reduces Hermiston's multi-class reference labels to changed versus unchanged.
+- The synthetic demo is controlled by the project, so its scores do not predict real-world performance.
 - The evidence support score is not a calibrated probability.
 
----
+## Troubleshooting
 
-## 10. Troubleshooting
-
-| Problem | Fix |
+| Issue | Resolution |
 |---|---|
-| `No .mat file found` | put the Hermiston `.mat` in `dataset/raw/hermiston/` |
-| `Expected two 3-D hyperspectral cubes` | set `dataset.mat_keys` in `config.json` (see section 2) |
-| `Install h5py` | the file is MATLAB v7.3: `pip install h5py` |
-| Shapes differ between T1 and T2 | check that both dates are the same footprint; do not resize to force a match |
-| App says Hermiston is not prepared | run `python prepare_dataset.py` first |
+| PyWavelets import error (`No module named 'pywt'`) | Install the project dependencies with `python -m pip install -r requirements.txt` in the same environment used to launch Streamlit. |
+| No `.mat` file found | Place the downloaded file under `dataset/raw/hermiston/`. |
+| The loader cannot identify the image cubes | Set `dataset.mat_keys` in `config.json` using the variable names from the dataset file. |
+| MATLAB v7.3 file requires `h5py` | Install it with `python -m pip install h5py`. |
+| T1 and T2 shapes do not match | Confirm that both images cover the same spatial footprint; the loader will report incompatible dimensions rather than silently resampling them. |
+| Hermiston is unavailable in the app | Run `python prepare_dataset.py` after placing the raw file in the expected folder. |
 
----
+## References
 
-## Dataset citation
+Heras, D. B., Ordóñez Iglesias, Á., Suárez Garea, J. A., Argüello Pedreira, F., López Fandiño, J., & Quesada Barriuso, P. (2016). *Hyperspectral Change Detection Dataset.* CITIUS, Universidade de Santiago de Compostela. [Dataset page](https://citius.usc.es/t/17), CC BY 4.0.
 
-Heras, D. B., Ordóñez Iglesias, Á., Suárez Garea, J. A., Argüello Pedreira, F., López Fandiño, J., & Quesada Barriuso, P. (2016). *Hyperspectral Change Detection Dataset.* CITIUS, Universidade de Santiago de Compostela. https://citius.usc.es/t/17 (licence CC BY 4.0). Dataset paper: López-Fandiño, J., Heras, D. B., Argüello, F., & Dalla Mura, M. (2019). GPU framework for change detection in multitemporal hyperspectral images. *International Journal of Parallel Programming*, 47(2), 272–292.
+López-Fandiño, J., Heras, D. B., Argüello, F., & Dalla Mura, M. (2019). GPU framework for change detection in multitemporal hyperspectral images. *International Journal of Parallel Programming*, 47(2), 272–292.
 
-Mesa: Kazil, J., Masad, D., & Crooks, A. (2020). Utilizing Python for agent-based modeling: The Mesa framework. *Social, Cultural, and Behavioral Modeling (SBP-BRiMS)*. https://doi.org/10.21105/joss.07668
+Kazil, J., Masad, D., & Crooks, A. (2020). Utilizing Python for Agent-Based Modeling: The Mesa Framework. In *Social, Cultural, and Behavioral Modeling*. Springer. [https://doi.org/10.1007/978-3-030-61255-9_30](https://doi.org/10.1007/978-3-030-61255-9_30).
+
+ter Hoeven, E., Kwakkel, J., Hess, V., Pike, T., Wang, B., rht, & Kazil, J. (2025). Mesa 3: Agent-based modeling with Python in 2025. *Journal of Open Source Software*, 10(107), 7668. [https://doi.org/10.21105/joss.07668](https://doi.org/10.21105/joss.07668).
