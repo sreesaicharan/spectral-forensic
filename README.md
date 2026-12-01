@@ -63,8 +63,8 @@ The Hermiston hyperspectral change-detection dataset is published by CITIUS at [
 
 ### Prepare the dataset locally
 
-1. Download the dataset and place its MATLAB `.mat` file under `dataset/raw/hermiston/`.
-2. If automatic variable detection cannot identify the arrays, set their names in `config.json`:
+1. Extract the downloaded archive under `dataset/raw/hermiston/`. The loader searches nested folders for the separate `hermiston2004.mat`, `hermiston2007.mat`, and `rdChangesHermiston_5classes.mat` files. It does not read the ZIP directly.
+2. The loader recognizes the variable names in these files automatically. If you use a different MAT release, set its variable names in `config.json`:
 
    ```json
    "mat_keys": {
@@ -80,7 +80,7 @@ The Hermiston hyperspectral change-detection dataset is published by CITIUS at [
    python prepare_dataset.py
    ```
 
-The prepared cubes and reference map are saved under `dataset/processed/`, which is excluded from Git because real datasets can be large. MATLAB v7.3 files may require the optional `h5py` dependency.
+The prepared cubes and reference map are saved under `dataset/processed/`, which is excluded from Git because real datasets can be large. For the split Hermiston files, the loader records the selected source filenames and array keys in `metadata.json`. MATLAB v7.3 files may require the optional `h5py` dependency.
 
 To use the prepared data, run `python main.py --experiments` or select the Hermiston dataset in the app.
 

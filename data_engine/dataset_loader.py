@@ -122,12 +122,68 @@ def read_raw_mat(file, expected_bands: int | None = None, mat_keys: dict | None 
 
 
 def _first_mat(folder: Path) -> Path:
-    mats = sorted(folder.glob("*.mat"))
+    mats = sorted(folder.rglob("*.mat"))
     if not mats:
         raise FileNotFoundError(
             f"No .mat file in '{folder}'. Download the Hermiston dataset and place it there."
         )
     return mats[0]
+
+
+def _named_array(arrays: dict, ndim: int, expected_bands: int | None = None) -> tuple[str, np.ndarray]:
+    """Choose the largest numeric array of the requested dimensionality."""
+    candidates = [(key, value) for key, value in arrays.items() if value.ndim == ndim]
+    if ndim == 3 and expected_bands:
+        with_band_axis = [
+            (key, value) for key, value in candidates if expected_bands in value.shape
+        ]
+        if with_band_axis:
+            candidates = with_band_axis
+    if not candidates:
+        raise DataValidationError(f"No numeric {ndim}-D array found in MATLAB file.")
+    return max(candidates, key=lambda item: item[1].size)
+
+
+def read_raw_folder(folder, expected_bands: int | None = None, mat_keys: dict | None = None):
+    """Read Hermiston when its two dates and reference map are separate files.
+
+    The public Hermiston archive stores the 2004 cube, 2007 cube, and
+    five-class reference map in separate MATLAB files. Files are located
+    recursively, so the archive may remain inside its extracted directory.
+    A single combined MAT file continues to use :func:`read_raw_mat`.
+    """
+    folder = Path(folder)
+    mats = sorted(folder.rglob("*.mat"))
+    if not mats:
+        raise FileNotFoundError(f"No .mat files found under '{folder}'.")
+
+    by_name = {file.name.casefold(): file for file in mats}
+    t1_file = next((p for name, p in by_name.items() if "hermiston" in name and "2004" in name), None)
+    t2_file = next((p for name, p in by_name.items() if "hermiston" in name and "2007" in name), None)
+    gt_file = next((p for name, p in by_name.items()
+                    if "hermiston" in name and ("rdchanges" in name or "gt" in name or "truth" in name)), None)
+
+    if t1_file is not None and t2_file is not None and gt_file is not None:
+        arrays1, arrays2, arrays_gt = _read_arrays(t1_file), _read_arrays(t2_file), _read_arrays(gt_file)
+        key1, raw1 = _named_array(arrays1, 3, expected_bands)
+        key2, raw2 = _named_array(arrays2, 3, expected_bands)
+        key_gt, raw_gt = _named_array(arrays_gt, 2)
+        t1 = _orient_cube(raw1, expected_bands)
+        t2 = _orient_cube(raw2, expected_bands)
+        gt = _orient_map(np.asarray(raw_gt), t1.shape[:2])
+        info = {
+            "source_files": {"t1": str(t1_file), "t2": str(t2_file), "ground_truth": str(gt_file)},
+            "mat_keys": {"t1": key1, "t2": key2, "ground_truth": key_gt},
+        }
+        return t1, t2, gt, info
+
+    # Preserve support for a single MAT file that contains both cubes and GT.
+    if len(mats) == 1:
+        return read_raw_mat(mats[0], expected_bands, mat_keys)
+    raise DataValidationError(
+        "Could not identify separate Hermiston 2004, 2007, and reference-map files under "
+        f"'{folder}'. Found MAT files: {[p.name for p in mats[:12]]}."
+    )
 
 
 def load_dataset(path, expected_bands: int | None = None, mat_keys: dict | None = None):
@@ -142,8 +198,10 @@ def load_dataset(path, expected_bands: int | None = None, mat_keys: dict | None 
         t2 = np.load(p / PROCESSED_NAMES["t2"]).astype(np.float32)
         gt = np.load(p / PROCESSED_NAMES["ground_truth"])
     else:
-        source = p if p.is_file() else _first_mat(p)
-        t1, t2, gt, _ = read_raw_mat(source, expected_bands, mat_keys)
+        if p.is_file():
+            t1, t2, gt, _ = read_raw_mat(p, expected_bands, mat_keys)
+        else:
+            t1, t2, gt, _ = read_raw_folder(p, expected_bands, mat_keys)
     return t1, t2, (np.asarray(gt) > 0).astype(np.uint8)
 
 
@@ -162,8 +220,11 @@ def export_processed(raw_dir, out_dir, expected_bands: int | None = 242,
     This is the 'Colab step' from the plan: it runs once, and every later run
     loads the fast .npy files instead of re-parsing the MATLAB file.
     """
-    raw_file = _first_mat(Path(raw_dir))
-    t1, t2, gt_raw, info = read_raw_mat(raw_file, expected_bands, mat_keys)
+    raw_path = Path(raw_dir)
+    if raw_path.is_file():
+        t1, t2, gt_raw, info = read_raw_mat(raw_path, expected_bands, mat_keys)
+    else:
+        t1, t2, gt_raw, info = read_raw_folder(raw_path, expected_bands, mat_keys)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     np.save(out / PROCESSED_NAMES["t1"], t1)
@@ -180,7 +241,7 @@ def export_processed(raw_dir, out_dir, expected_bands: int | None = 242,
         "total_pixels": int(h * w),
         "changed_pixels": int(np.count_nonzero(gt_raw)),
         "class_counts": {str(int(c)): int(n) for c, n in zip(classes, counts)},
-        "source_file": info["source_file"],
+        "source_file": info.get("source_file", info.get("source_files")),
         "mat_keys_used": info["mat_keys"],
         "licence": "CC BY 4.0, CITIUS (Universidade de Santiago de Compostela)",
         "dataset_page": "https://citius.usc.es/t/17",
