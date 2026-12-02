@@ -12,6 +12,7 @@ The project uses classical signal-processing methods and explicit decision rules
 - Six Mesa agent roles: Spectral, Wavelet, Temporal, Spatial, Noise, and Decision.
 - Evidence baselines, agent ablations, controlled noise experiments, metrics, plots, and reports.
 - Graph algorithms for connected change regions and evidence-map route exploration.
+- An opt-in Spatial Method Comparison for local-neighbourhood scoring versus BFS/DFS component scoring.
 
 ## Quick start
 
@@ -128,6 +129,8 @@ Pixels are represented as nodes in an implicit four-connected grid. Neighbours a
 - **A\*** uses the same route cost and a grid-distance heuristic to guide search toward the destination.
 
 The Graph Explorer tab lets users choose two pixels and inspect a route. These path searches are diagnostic visualizations; they do not change the Decision Agent's verdict. A route through high evidence is not, by itself, proof that a real-world event propagated along that path.
+
+The **Spatial Method Comparison** tab compares the local 3×3 neighbour fraction with connected-component support. It uses one candidate mask for all methods, supports four- or eight-connectivity for components, reports whether BFS and DFS group pixels identically, and measures traversal counts and median runtime. BFS remains the default Spatial Agent method; the comparison is opt-in. If reference labels are available, the tab can also compare downstream detection metrics without passing labels to the agents.
 
 ## Experiments and evaluation
 

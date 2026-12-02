@@ -31,7 +31,8 @@ from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
 from config import ROOT, load_config, resolve_config  # noqa: E402
 from data_engine.dataset_loader import export_processed, is_processed, load_dataset, load_metadata  # noqa: E402
 from data_engine.spectral_analysis import calculate_cva  # noqa: E402
-from data_engine.graph_algorithms import search_grid  # noqa: E402
+from data_engine.graph_algorithms import component_visit_order, search_grid  # noqa: E402
+from data_engine.spatial_analysis import compare_spatial_methods  # noqa: E402
 from mesa_system.investigation_model import CLASS_NAMES, run_full_investigation  # noqa: E402
 from research_module import visualization as viz  # noqa: E402
 from research_module.baseline import run_baseline  # noqa: E402
@@ -396,8 +397,8 @@ result = st.session_state.get("result")
 if result is not None and st.session_state.get("scene_key") != (source_key, int(seed)):
     st.info("The scene or seed changed. Launch the investigation again to refresh results.")
 
-tab_scene, tab_board, tab_verdict, tab_graph, tab_lab, tab_explain = st.tabs(
-    ["The scene", "Agent board", "Verdict", "Graph explorer", "Experiment lab", "Explain it simply"]
+tab_scene, tab_board, tab_verdict, tab_spatial, tab_graph, tab_lab, tab_explain = st.tabs(
+    ["The scene", "Agent board", "Verdict", "Spatial comparison", "Graph explorer", "Experiment lab", "Explain it simply"]
 )
 
 # ------------------------------------------------------------------ scene
@@ -498,6 +499,190 @@ with tab_verdict:
                          width="stretch", hide_index=True)
         else:
             st.info("No reference labels for this scene, so no accuracy scores are shown.")
+
+# ------------------------------------------------------------------ spatial method comparison
+with tab_spatial:
+    st.subheader("Spatial Method Comparison")
+    st.write(
+        "The Spatial Agent asks whether changed pixels are clumped, which can support a coherent change interpretation, or scattered, which can look noise-like. "
+        "Local scoring looks only one step around each candidate. Component scoring follows the full chain of touching candidates and scores the whole region by its size."
+    )
+    st.caption(
+        "The local score is the fraction of the eight surrounding cells that are candidates. "
+        "The component score uses the size of the full connected region."
+    )
+    comparison_source = st.radio(
+        "Input", ["Loaded scene", "Custom 10×10 pixel painter"], horizontal=True,
+        key="spatial_compare_source",
+    )
+    k_value = st.slider("Candidate threshold k (mean + k·std)", 0.0, 3.0, 1.0, 0.1,
+                        key="spatial_compare_k")
+    scale_value = st.slider("Component scale", 1.0, 30.0, 8.0, 1.0,
+                            key="spatial_compare_scale")
+    connectivity = st.radio("Component connectivity", [4, 8], horizontal=True,
+                            format_func=lambda x: f"{x}-connected", key="spatial_compare_connectivity")
+
+    selected_preset = "Loaded scene"
+    if comparison_source == "Custom 10×10 pixel painter":
+        selected_preset = st.selectbox(
+            "Preset",
+            ["Two touching pixels (2,5),(2,6)", "Gap of one", "Diagonal pair",
+             "3x3 block + lone pixel", "Noise scatter", "Custom"],
+            key="spatial_compare_preset",
+        )
+        preset = np.zeros((10, 10), dtype=bool)
+        presets = {
+            "Two touching pixels (2,5),(2,6)": [(2, 5), (2, 6)],
+            "Gap of one": [(2, 5), (2, 7)],
+            "Diagonal pair": [(2, 5), (3, 6)],
+            "3x3 block + lone pixel": [(r, c) for r in range(2, 5) for c in range(3, 6)] + [(7, 7)],
+            "Noise scatter": [(0, 1), (1, 7), (3, 4), (5, 9), (7, 2), (8, 6), (9, 0)],
+        }
+        for rr, cc in presets.get(selected_preset, []):
+            preset[rr, cc] = True
+        if selected_preset == "Custom":
+            st.caption("Toggle cells to mark candidate-change pixels.")
+            painter_cols = st.columns(10)
+            for rr in range(10):
+                for cc in range(10):
+                    preset[rr, cc] = painter_cols[cc].checkbox(
+                        f"{rr},{cc}", value=bool(preset[rr, cc]), key=f"spatial_paint_{rr}_{cc}"
+                    )
+        comparison_change = preset.astype(np.float32)
+        comparison_valid = np.ones((10, 10), dtype=bool)
+    else:
+        comparison_change = calculate_cva(t1, t2)
+        comparison_valid = (result["valid"] if result is not None else np.isfinite(comparison_change))
+
+    comparison = compare_spatial_methods(
+        comparison_change, k=k_value, component_scale=scale_value,
+        valid=comparison_valid, connectivity=connectivity, repeats=5,
+    )
+    candidates = comparison["candidates"]
+    st.info(
+        "BFS and DFS produce identical component scores when they use the same candidate mask and connectivity. "
+        "They differ in visit order, frontier size, and measured runtime."
+    )
+
+    heatmaps = [
+        ("CVA change map (candidates outlined)", comparison_change.astype(np.float32), 0, None),
+        ("Local neighbourhood", comparison["local_score"], 0, 1),
+        ("Connected components — BFS", comparison["bfs_score"], 0, 1),
+        ("Connected components — DFS", comparison["dfs_score"], 0, 1),
+    ]
+    fig, axes = plt.subplots(1, 4, figsize=(16, 4))
+    small = max(candidates.shape) <= 20
+    for ax, (title, data, vmin, vmax) in zip(axes, heatmaps):
+        shown = data
+        if title.startswith("CVA"):
+            top = float(np.max(data[comparison_valid])) if comparison_valid.any() else 0.0
+            shown = data / top if top > 0 else data
+            vmax = 1
+        ax.imshow(shown, cmap=EVIDENCE_CMAP, vmin=vmin, vmax=vmax, interpolation="nearest")
+        if candidates.any():
+            ax.contour(candidates.astype(float), levels=[0.5], colors=["#7FB6C9"], linewidths=0.7)
+        if small:
+            for rr, cc in zip(*np.nonzero(candidates)):
+                ax.text(cc, rr, f"{data[rr, cc]:.2f}", ha="center", va="center",
+                        fontsize=6, color="#FFFFFF")
+        ax.set_title(title, fontsize=9)
+        ax.set_xticks([]); ax.set_yticks([])
+    fig.tight_layout()
+    viz._style(fig)
+    st.pyplot(fig)
+    plt.close(fig)
+
+    difference = comparison["bfs_score"] - comparison["local_score"]
+    fig, ax = plt.subplots(figsize=(6, 4))
+    im = ax.imshow(difference, cmap="coolwarm", vmin=-1, vmax=1, interpolation="nearest")
+    ax.set_title("BFS component score − local score")
+    ax.set_xticks([]); ax.set_yticks([])
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    viz._style(fig)
+    st.pyplot(fig)
+    plt.close(fig)
+
+    if small:
+        rows = []
+        for component_id, component in enumerate(comparison["bfs_components"], start=1):
+            for node in component:
+                rr, cc = divmod(node, candidates.shape[1])
+                rows.append({"Component": component_id, "Pixel (row, col)": f"({rr}, {cc})",
+                             "Local score": float(comparison["local_score"][rr, cc]),
+                             "BFS / DFS score": float(comparison["bfs_score"][rr, cc])})
+        if rows:
+            st.markdown("#### Scores for the selected preset")
+            st.dataframe(pd.DataFrame(rows).style.format({"Local score": "{:.4f}",
+                                                        "BFS / DFS score": "{:.4f}"}),
+                         width="stretch", hide_index=True)
+            st.caption("The scores differ because local scoring counts immediate neighbours, while component scoring uses the size of the entire connected group.")
+
+    st.markdown("#### Why compare these methods?")
+    st.write(
+        "Local scoring cannot distinguish the centre of a large region from the centre of a tiny blob if both are fully surrounded. "
+        "Component scoring measures the whole region size. Their scales differ: local scores can reach 1 quickly, while component scores rise gradually, "
+        "so downstream metric differences may reflect score scaling as well as the spatial method."
+    )
+
+    st.markdown("#### BFS versus DFS traversal")
+    same = comparison["same_grouping"]
+    st.success(f"Grouping identical: {same}" if same else f"Grouping identical: {same}")
+    components = comparison["bfs_components"]
+    if components:
+        component_pick = st.selectbox("Component to inspect", range(len(components)),
+                                      format_func=lambda i: f"Component {i + 1} ({len(components[i])} pixels)",
+                                      key="spatial_component_pick")
+        start_node = components[component_pick][0]
+        bfs_order = component_visit_order(candidates, comparison_valid, start_node, connectivity, "BFS")
+        dfs_order = component_visit_order(candidates, comparison_valid, start_node, connectivity, "DFS")
+        st.write({"BFS visit order (row, col)": [divmod(i, candidates.shape[1]) for i in bfs_order[:30]],
+                  "DFS visit order (row, col)": [divmod(i, candidates.shape[1]) for i in dfs_order[:30]]})
+        visit_cols = st.columns(2)
+        for col, algorithm_name, visit_order in zip(visit_cols, ("BFS", "DFS"), (bfs_order, dfs_order)):
+            with col:
+                fig, ax = plt.subplots(figsize=(4, 3))
+                ax.imshow(candidates, cmap="Greys", vmin=0, vmax=1, interpolation="nearest")
+                for rank, node in enumerate(visit_order):
+                    rr, cc = divmod(node, candidates.shape[1])
+                    ax.text(cc, rr, str(rank + 1), ha="center", va="center", fontsize=7,
+                            color="#CF9802", fontweight="bold")
+                ax.set_title(f"{algorithm_name} visit order (rank)")
+                ax.set_xticks([]); ax.set_yticks([])
+                viz._style(fig)
+                st.pyplot(fig)
+                plt.close(fig)
+    traversal_rows = []
+    for algo in ("bfs", "dfs"):
+        stats = comparison["traversal"][algo]
+        traversal_rows.append({"Algorithm": algo.upper(), "Pixels visited": stats["pixels_visited"],
+                               "Neighbour checks": stats["edge_checks"],
+                               "Peak queue/stack": stats["peak_frontier"],
+                               "Components": stats["components"],
+                               "Median time (ms)": stats["median_seconds"] * 1000})
+    st.dataframe(pd.DataFrame(traversal_rows).style.format({"Median time (ms)": "{:.3f}"}),
+                 width="stretch", hide_index=True)
+    st.caption("BFS and DFS are both O(V + E). Runtime is measured over five repeats; small differences are not evidence that one is universally faster.")
+
+    st.markdown("#### Downstream detection metrics")
+    if has_truth:
+        if st.button("Compare Decision Agent metrics", key="spatial_downstream_compare"):
+            from copy import deepcopy
+            metric_rows = []
+            for method in ("neighborhood", "bfs", "dfs"):
+                method_cfg = deepcopy(live_cfg)
+                method_cfg.setdefault("spatial", {})["method"] = method
+                method_result = run_full_investigation(t1, t2, method_cfg)
+                scores = evaluate(predicted_change(method_result, count_uncertain),
+                                  gt.astype(bool), method_result["valid"])
+                metric_rows.append({"Spatial method": method, **{key: scores[key] for key in
+                                    ("precision", "recall", "f1", "false_positive_rate")}})
+            st.session_state["spatial_method_metrics"] = pd.DataFrame(metric_rows)
+        metrics_df = st.session_state.get("spatial_method_metrics")
+        if metrics_df is not None:
+            st.dataframe(metrics_df.style.format({c: "{:.3f}" for c in metrics_df.columns if c != "Spatial method"}),
+                         width="stretch", hide_index=True)
+    else:
+        st.info("No reference labels are available for this scene, so detection metrics are skipped.")
 
 # ------------------------------------------------------------------ graph explorer
 with tab_graph:

@@ -11,6 +11,7 @@ import heapq
 import math
 from collections import deque
 from dataclasses import dataclass
+from time import perf_counter
 
 import numpy as np
 
@@ -26,16 +27,19 @@ class GraphSearchResult:
     visited: set[int]
 
 
-def _neighbors(node: int, height: int, width: int, valid: np.ndarray):
+def _neighbors(node: int, height: int, width: int, valid: np.ndarray, connectivity: int = 4):
     row, col = divmod(node, width)
-    for dr, dc in ((-1, 0), (0, -1), (0, 1), (1, 0)):
+    offsets = ((-1, 0), (0, -1), (0, 1), (1, 0))
+    if connectivity == 8:
+        offsets += ((-1, -1), (-1, 1), (1, -1), (1, 1))
+    for dr, dc in offsets:
         rr, cc = row + dr, col + dc
         if 0 <= rr < height and 0 <= cc < width and valid[rr, cc]:
             yield rr * width + cc
 
 
-def bfs_connected_components(mask, valid=None) -> list[list[int]]:
-    """Return four-connected components of true pixels using BFS."""
+def _connected_components(mask, valid=None, connectivity: int = 4, algorithm: str = "BFS",
+                          collect_stats: bool = False):
     mask = np.asarray(mask, dtype=bool)
     if mask.ndim != 2:
         raise ValueError("mask must be a 2-D array")
@@ -43,27 +47,97 @@ def bfs_connected_components(mask, valid=None) -> list[list[int]]:
     allowed = np.ones(mask.shape, dtype=bool) if valid is None else np.asarray(valid, dtype=bool)
     if allowed.shape != mask.shape:
         raise ValueError("valid mask must have the same shape as mask")
+    if connectivity not in (4, 8):
+        raise ValueError("connectivity must be 4 or 8")
+    if algorithm not in ("BFS", "DFS"):
+        raise ValueError("algorithm must be BFS or DFS")
     active = mask & allowed
     flat_active = active.ravel()
     flat_valid = allowed
     seen = np.zeros(flat_active.size, dtype=bool)
     components: list[list[int]] = []
+    edge_checks = 0
+    peak_frontier = 0
 
     for seed in np.flatnonzero(flat_active):
         if seen[seed]:
             continue
         seen[seed] = True
-        queue = deque([int(seed)])
+        frontier = deque([int(seed)]) if algorithm == "BFS" else [int(seed)]
+        peak_frontier = max(peak_frontier, len(frontier))
         component: list[int] = []
-        while queue:
-            node = queue.popleft()
+        while frontier:
+            node = frontier.popleft() if algorithm == "BFS" else frontier.pop()
             component.append(node)
-            for nxt in _neighbors(node, height, width, flat_valid):
+            for nxt in _neighbors(node, height, width, flat_valid, connectivity):
+                edge_checks += 1
                 if flat_active[nxt] and not seen[nxt]:
                     seen[nxt] = True
-                    queue.append(nxt)
+                    frontier.append(nxt)
+            peak_frontier = max(peak_frontier, len(frontier))
         components.append(component)
+    if collect_stats:
+        return components, {"pixels_visited": int(seen.sum()), "edge_checks": edge_checks,
+                            "peak_frontier": peak_frontier, "components": len(components)}
     return components
+
+
+def bfs_connected_components(mask, valid=None, connectivity: int = 4) -> list[list[int]]:
+    """Return connected true-pixel components using breadth-first search."""
+    return _connected_components(mask, valid, connectivity, "BFS")
+
+
+def dfs_connected_components(mask, valid=None, connectivity: int = 4) -> list[list[int]]:
+    """Return connected true-pixel components using iterative depth-first search."""
+    return _connected_components(mask, valid, connectivity, "DFS")
+
+
+def component_visit_order(mask, valid, start: int, connectivity: int = 4,
+                          algorithm: str = "BFS") -> list[int]:
+    """Return traversal order within the component containing ``start``."""
+    mask = np.asarray(mask, dtype=bool)
+    allowed = np.ones(mask.shape, dtype=bool) if valid is None else np.asarray(valid, dtype=bool)
+    if mask.ndim != 2 or allowed.shape != mask.shape:
+        raise ValueError("mask and valid must be same-shaped 2-D arrays")
+    h, w = mask.shape
+    active = mask & allowed
+    if not 0 <= start < h * w or not active.ravel()[start]:
+        return []
+    algo = algorithm.upper()
+    if algo not in ("BFS", "DFS") or connectivity not in (4, 8):
+        raise ValueError("algorithm must be BFS or DFS and connectivity must be 4 or 8")
+    frontier = deque([start]) if algo == "BFS" else [start]
+    seen = {start}
+    order = []
+    while frontier:
+        node = frontier.popleft() if algo == "BFS" else frontier.pop()
+        order.append(node)
+        neighbours = list(_neighbors(node, h, w, allowed, connectivity))
+        if algo == "DFS":
+            neighbours.reverse()
+        for nxt in neighbours:
+            if active.ravel()[nxt] and nxt not in seen:
+                seen.add(nxt)
+                frontier.append(nxt)
+    return order
+
+
+def compare_component_traversal(mask, valid=None, connectivity: int = 4, repeats: int = 5):
+    """Measure BFS/DFS component traversal; report median wall time separately."""
+    report = {}
+    components = {}
+    for algorithm in ("BFS", "DFS"):
+        times = []
+        for _ in range(max(1, int(repeats))):
+            started = perf_counter()
+            found, stats = _connected_components(mask, valid, connectivity, algorithm, True)
+            times.append(perf_counter() - started)
+        components[algorithm.lower()] = found
+        report[algorithm.lower()] = {**stats, "median_seconds": float(np.median(times)),
+                                     "repeats": len(times)}
+    grouping = lambda comps: {frozenset(c) for c in comps}
+    report["same_grouping"] = grouping(components["bfs"]) == grouping(components["dfs"])
+    return components, report
 
 
 def _reconstruct(parent: dict[int, int], start: int, goal: int) -> list[int]:

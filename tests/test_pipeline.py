@@ -16,7 +16,11 @@ sys.path.insert(0, str(ROOT))
 from config import resolve_config  # noqa: E402
 from data_engine.preprocessing import DataValidationError, normalize01, preprocess_with_report  # noqa: E402
 from data_engine.spectral_analysis import calculate_cva, calculate_sam  # noqa: E402
-from data_engine.spatial_analysis import calculate_spatial_evidence  # noqa: E402
+from data_engine.spatial_analysis import (  # noqa: E402
+    analyze_spatial_components, calculate_spatial_evidence, compare_spatial_methods,
+    local_neighbourhood_scores,
+)
+from data_engine.graph_algorithms import bfs_connected_components, dfs_connected_components  # noqa: E402
 from data_engine.wavelet_analysis import wavelet_components  # noqa: E402
 from data_engine.temporal_analysis import calculate_temporal_evidence  # noqa: E402
 from mesa_system.investigation_model import (  # noqa: E402
@@ -50,6 +54,53 @@ def test_spatial_support_uses_connected_component_size():
 def test_spatial_isolated_pixel_is_low():
     ch = np.zeros((9, 9)); ch[4, 4] = 10
     assert calculate_spatial_evidence(ch, k=1.0)[4, 4] == 0.0
+
+
+def test_bfs_dfs_grouping_equivalent_on_required_masks():
+    masks = [np.zeros((7, 7), bool)]
+    single = np.zeros((7, 7), bool); single[3, 3] = True; masks.append(single)
+    touching = np.zeros((7, 7), bool); touching[2, 2:4] = True; masks.append(touching)
+    diagonal = np.zeros((7, 7), bool); diagonal[2, 2] = diagonal[3, 3] = True; masks.append(diagonal)
+    block = np.zeros((7, 7), bool); block[2:5, 2:5] = True; masks.append(block)
+    ring = np.zeros((7, 7), bool); ring[1:6, 1:6] = True; ring[2:5, 2:5] = False; masks.append(ring)
+    masks.append(np.random.default_rng(812).random((7, 7)) > 0.65)
+    valid = np.ones((7, 7), bool)
+    for mask in masks:
+        for connectivity in (4, 8):
+            bfs = {frozenset(c) for c in bfs_connected_components(mask, valid, connectivity)}
+            dfs = {frozenset(c) for c in dfs_connected_components(mask, valid, connectivity)}
+            assert bfs == dfs
+
+
+def test_spatial_method_expected_scores():
+    touching = np.zeros((10, 10), np.float32); touching[2, 5:7] = 1
+    result = compare_spatial_methods(touching, k=1.0, component_scale=8.0, connectivity=4)
+    assert np.isclose(result["local_score"][2, 5], 0.125)
+    assert np.isclose(result["bfs_score"][2, 5], 1 - np.exp(-1 / 8))
+    assert np.allclose(result["bfs_score"], result["dfs_score"])
+    assert result["same_grouping"] is True
+
+    diagonal = np.zeros((10, 10), np.float32); diagonal[2, 5] = diagonal[3, 6] = 1
+    result = compare_spatial_methods(diagonal, k=1.0, component_scale=8.0, connectivity=4)
+    assert np.isclose(result["local_score"][2, 5], 0.125)
+    assert result["bfs_score"][2, 5] == 0.0
+
+    block = np.zeros((10, 10), np.float32); block[2:5, 3:6] = 1; block[7, 7] = 1
+    result = compare_spatial_methods(block, k=1.0, component_scale=8.0, connectivity=4)
+    assert np.isclose(result["local_score"][3, 4], 1.0)
+    assert np.isclose(result["local_score"][2, 4], 0.625)
+    assert np.isclose(result["local_score"][2, 3], 0.375)
+    assert np.isclose(result["bfs_score"][3, 4], 1 - np.exp(-1))
+    assert result["bfs_score"][7, 7] == 0.0
+
+
+def test_flat_spatial_input_returns_zero_maps():
+    flat = np.ones((10, 10), dtype=np.float32)
+    result = compare_spatial_methods(flat, k=1.0)
+    assert not result["candidates"].any()
+    assert not result["local_score"].any()
+    assert not result["bfs_score"].any()
+    assert not result["dfs_score"].any()
 
 
 def test_wavelet_components_are_bounded():
