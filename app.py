@@ -286,7 +286,8 @@ AGENT_CARDS = [
     ("spectral", "Spectral Agent", "Did the material's colour signature change? (SAM angle + CVA size)"),
     ("wavelet", "Wavelet Agent", "Is the change broad and structural, or sharp and fine-scale?"),
     ("temporal", "Temporal Agent", "Is the difference between the two dates substantial?"),
-    ("spatial", "Spatial Agent", "Uses BFS graph connectivity to find coherent change clusters."),
+    ("spatial", "Spatial Agent", "Uses BFS graph connectivity to find coherent change clusters, Algorithims to check result metrics
+    ."),
     ("noise", "Noise Agent", "Could this be a disturbance: isolated, sharp, or weakly supported?"),
     ("decision", "Decision Agent", "Weighs all evidence and gives a verdict, or 'uncertain' when agents disagree."),
 ]
