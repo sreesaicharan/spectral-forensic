@@ -2,8 +2,9 @@
 
 Pixels are implicit graph nodes (``node = row * width + col``), so searches
 generate neighbours on demand instead of allocating a large adjacency list.
-Edges use four-connectivity. For weighted searches, high evidence is cheaper
-to traverse: ``cost = 1.01 - mean(endpoint scores)``.
+Connectivity is 4 by default (8 is optional for component analysis). For
+weighted searches, high evidence is cheaper to traverse:
+``cost = 1.01 - mean(endpoint scores)``.
 """
 from __future__ import annotations
 
@@ -27,6 +28,11 @@ class GraphSearchResult:
     visited: set[int]
 
 
+def _check_connectivity(connectivity: int) -> None:
+    if connectivity not in (4, 8):
+        raise ValueError("connectivity must be 4 or 8")
+
+
 def _neighbors(node: int, height: int, width: int, valid: np.ndarray, connectivity: int = 4):
     row, col = divmod(node, width)
     offsets = ((-1, 0), (0, -1), (0, 1), (1, 0))
@@ -38,22 +44,24 @@ def _neighbors(node: int, height: int, width: int, valid: np.ndarray, connectivi
             yield rr * width + cc
 
 
-def _connected_components(mask, valid=None, connectivity: int = 4, algorithm: str = "BFS",
-                          collect_stats: bool = False):
+def _prepare_mask(mask, valid):
     mask = np.asarray(mask, dtype=bool)
     if mask.ndim != 2:
         raise ValueError("mask must be a 2-D array")
-    height, width = mask.shape
     allowed = np.ones(mask.shape, dtype=bool) if valid is None else np.asarray(valid, dtype=bool)
     if allowed.shape != mask.shape:
         raise ValueError("valid mask must have the same shape as mask")
-    if connectivity not in (4, 8):
-        raise ValueError("connectivity must be 4 or 8")
+    return mask, allowed
+
+
+def _connected_components(mask, valid=None, connectivity: int = 4, algorithm: str = "BFS",
+                          collect_stats: bool = False):
+    mask, allowed = _prepare_mask(mask, valid)
+    _check_connectivity(connectivity)
     if algorithm not in ("BFS", "DFS"):
         raise ValueError("algorithm must be BFS or DFS")
-    active = mask & allowed
-    flat_active = active.ravel()
-    flat_valid = allowed
+    height, width = mask.shape
+    flat_active = (mask & allowed).ravel()
     seen = np.zeros(flat_active.size, dtype=bool)
     components: list[list[int]] = []
     edge_checks = 0
@@ -63,13 +71,14 @@ def _connected_components(mask, valid=None, connectivity: int = 4, algorithm: st
         if seen[seed]:
             continue
         seen[seed] = True
+        # BFS uses a deque (O(1) pops from the left); DFS uses a plain list as a stack.
         frontier = deque([int(seed)]) if algorithm == "BFS" else [int(seed)]
         peak_frontier = max(peak_frontier, len(frontier))
         component: list[int] = []
         while frontier:
             node = frontier.popleft() if algorithm == "BFS" else frontier.pop()
             component.append(node)
-            for nxt in _neighbors(node, height, width, flat_valid, connectivity):
+            for nxt in _neighbors(node, height, width, allowed, connectivity):
                 edge_checks += 1
                 if flat_active[nxt] and not seen[nxt]:
                     seen[nxt] = True
@@ -95,28 +104,26 @@ def dfs_connected_components(mask, valid=None, connectivity: int = 4) -> list[li
 def component_visit_order(mask, valid, start: int, connectivity: int = 4,
                           algorithm: str = "BFS") -> list[int]:
     """Return traversal order within the component containing ``start``."""
-    mask = np.asarray(mask, dtype=bool)
-    allowed = np.ones(mask.shape, dtype=bool) if valid is None else np.asarray(valid, dtype=bool)
-    if mask.ndim != 2 or allowed.shape != mask.shape:
-        raise ValueError("mask and valid must be same-shaped 2-D arrays")
-    h, w = mask.shape
-    active = mask & allowed
-    if not 0 <= start < h * w or not active.ravel()[start]:
-        return []
+    mask, allowed = _prepare_mask(mask, valid)
+    _check_connectivity(connectivity)
     algo = algorithm.upper()
-    if algo not in ("BFS", "DFS") or connectivity not in (4, 8):
-        raise ValueError("algorithm must be BFS or DFS and connectivity must be 4 or 8")
+    if algo not in ("BFS", "DFS"):
+        raise ValueError("algorithm must be BFS or DFS")
+    h, w = mask.shape
+    flat_active = (mask & allowed).ravel()
+    if not 0 <= start < h * w or not flat_active[start]:
+        return []
     frontier = deque([start]) if algo == "BFS" else [start]
     seen = {start}
-    order = []
+    order: list[int] = []
     while frontier:
         node = frontier.popleft() if algo == "BFS" else frontier.pop()
         order.append(node)
         neighbours = list(_neighbors(node, h, w, allowed, connectivity))
         if algo == "DFS":
-            neighbours.reverse()
+            neighbours.reverse()  # so the first neighbour is explored first
         for nxt in neighbours:
-            if active.ravel()[nxt] and nxt not in seen:
+            if flat_active[nxt] and nxt not in seen:
                 seen.add(nxt)
                 frontier.append(nxt)
     return order
@@ -124,10 +131,11 @@ def component_visit_order(mask, valid, start: int, connectivity: int = 4,
 
 def compare_component_traversal(mask, valid=None, connectivity: int = 4, repeats: int = 5):
     """Measure BFS/DFS component traversal; report median wall time separately."""
-    report = {}
-    components = {}
+    report: dict = {}
+    components: dict = {}
     for algorithm in ("BFS", "DFS"):
         times = []
+        found, stats = [], {}
         for _ in range(max(1, int(repeats))):
             started = perf_counter()
             found, stats = _connected_components(mask, valid, connectivity, algorithm, True)
@@ -135,7 +143,10 @@ def compare_component_traversal(mask, valid=None, connectivity: int = 4, repeats
         components[algorithm.lower()] = found
         report[algorithm.lower()] = {**stats, "median_seconds": float(np.median(times)),
                                      "repeats": len(times)}
-    grouping = lambda comps: {frozenset(c) for c in comps}
+
+    def grouping(comps):
+        return {frozenset(c) for c in comps}
+
     report["same_grouping"] = grouping(components["bfs"]) == grouping(components["dfs"])
     return components, report
 
@@ -175,7 +186,6 @@ def search_grid(scores, valid, start: int, goal: int, algorithm: str) -> GraphSe
     parent: dict[int, int] = {}
     visited: set[int] = set()
     expanded = 0
-    flat_valid = valid
 
     if algo in {"BFS", "DFS"}:
         frontier = deque([start]) if algo == "BFS" else [start]
@@ -185,7 +195,7 @@ def search_grid(scores, valid, start: int, goal: int, algorithm: str) -> GraphSe
             expanded += 1
             if node == goal:
                 break
-            nbrs = list(_neighbors(node, height, width, flat_valid))
+            nbrs = list(_neighbors(node, height, width, valid))
             if algo == "DFS":
                 nbrs.reverse()
             for nxt in nbrs:
@@ -196,18 +206,18 @@ def search_grid(scores, valid, start: int, goal: int, algorithm: str) -> GraphSe
         path = _reconstruct(parent, start, goal)
         cost = float(len(path) - 1) if path else math.inf
     else:
-        # Dijkstra/UCS use accumulated spectral-evidence edge cost. A* adds
-        # Manhattan distance times the minimum possible edge cost (0.01), an
-        # admissible heuristic for this four-connected grid.
+        # Dijkstra/UCS use accumulated evidence edge cost. A* adds Manhattan
+        # distance times the minimum possible edge cost (0.01), an admissible
+        # heuristic for this four-connected grid.
         distance = {start: 0.0}
         heap: list[tuple[float, float, int]] = []
+        goal_r, goal_c = divmod(goal, width)
 
         def heuristic(node: int) -> float:
             if algo != "A*":
                 return 0.0
-            r1, c1 = divmod(node, width)
-            r2, c2 = divmod(goal, width)
-            return 0.01 * (abs(r1 - r2) + abs(c1 - c2))
+            r, c = divmod(node, width)
+            return 0.01 * (abs(r - goal_r) + abs(c - goal_c))
 
         heapq.heappush(heap, (heuristic(start), 0.0, start))
         while heap:
@@ -218,7 +228,7 @@ def search_grid(scores, valid, start: int, goal: int, algorithm: str) -> GraphSe
             expanded += 1
             if node == goal:
                 break
-            for nxt in _neighbors(node, height, width, flat_valid):
+            for nxt in _neighbors(node, height, width, valid):
                 alt = dist + _edge_cost(scores, node, nxt)
                 if alt < distance.get(nxt, math.inf):
                     distance[nxt] = alt

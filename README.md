@@ -6,13 +6,13 @@ The project uses classical signal-processing methods and explicit decision rules
 
 ## Features
 
-- A Streamlit interface for exploring the scene, agent evidence, verdicts, graph searches, and experiments.
+- A Streamlit interface for exploring the scene, agent evidence, verdicts, and experiments.
 - A built-in synthetic scene with reference labels, so the project can run without downloading a real dataset.
 - Loading and preprocessing for compatible NumPy and MATLAB hyperspectral datasets.
 - Six Mesa agent roles: Spectral, Wavelet, Temporal, Spatial, Noise, and Decision.
 - Evidence baselines, agent ablations, controlled noise experiments, metrics, plots, and reports.
-- Graph algorithms for connected change regions and evidence-map route exploration.
-- An opt-in Spatial Method Comparison for local-neighbourhood scoring versus BFS/DFS component scoring.
+- Graph algorithms for connected change regions and BFS/DFS component comparison.
+- An opt-in Spatial Method Comparison for local-neighbourhood versus BFS/DFS component scoring, including score, grouping, and traversal comparisons.
 
 ## Quick start
 
@@ -92,7 +92,7 @@ To use the prepared data, run `python main.py --experiments` or select the Hermi
 | Spectral | Measures spectral direction and magnitude differences. | Spectral Angle Mapper (SAM), Change Vector Analysis (CVA) |
 | Wavelet | Describes broad and fine-scale change patterns. | Discrete Wavelet Transform (DWT) |
 | Temporal | Scores the size of the difference between the two dates. | Standardized temporal difference |
-| Spatial | Measures whether candidate pixels form connected regions. | Breadth-First Search (BFS) connected components |
+| Spatial | Measures whether candidate pixels form connected regions, or scores local neighbourhood support. | BFS or DFS connected components (BFS by default); optional 3×3 neighbourhood fraction; 4- or 8-connectivity |
 | Noise | Estimates whether a candidate looks like a disturbance. | Isolation, high-frequency share, local inconsistency, and weak spectral support |
 | Decision | Combines evidence, checks disagreement, and assigns a verdict. | Weighted evidence support and explicit decision rules |
 
@@ -121,16 +121,16 @@ The classification map uses four labels:
 
 ## Graph algorithms
 
-Pixels are represented as nodes in an implicit four-connected grid. Neighbours are generated as needed rather than stored as a large adjacency list.
+Pixels are represented as nodes in an implicit grid (four- or eight-connected). Neighbours are generated as needed rather than stored as a large adjacency list.
 
 - **BFS** groups adjacent candidate pixels into connected components. Component size contributes to the Spatial Agent's support score; isolated candidates receive zero support.
-- **DFS** explores a route by following one branch before backtracking.
-- **Dijkstra** and **Uniform-Cost Search (UCS)** find a minimum-cost route using edge costs derived from the evidence map. High-support areas have lower traversal costs.
-- **A\*** uses the same route cost and a grid-distance heuristic to guide search toward the destination.
+- **DFS** finds the same connected components by following one branch before backtracking. It is used to verify the BFS grouping and to compare traversal behaviour.
 
-The Graph Explorer tab lets users choose two pixels and inspect a route. These path searches are diagnostic visualizations; they do not change the Decision Agent's verdict. A route through high evidence is not, by itself, proof that a real-world event propagated along that path.
+BFS and DFS always return identical components, so they produce identical spatial scores. They differ only in visit order, peak frontier size, and measured runtime.
 
-The **Spatial Method Comparison** tab compares the local 3×3 neighbour fraction with connected-component support. It uses one candidate mask for all methods, supports four- or eight-connectivity for components, reports whether BFS and DFS group pixels identically, and measures traversal counts and median runtime. BFS remains the default Spatial Agent method; the comparison is opt-in. If reference labels are available, the tab can also compare downstream detection metrics without passing labels to the agents.
+The **Spatial Method Comparison** tab compares the local neighbourhood fraction with connected-component support on one shared candidate mask. Both methods use the chosen four- or eight-connectivity, and local scoring can optionally be forced to the same neighbour rule so that only the scoring formula differs. The tab reports average support, how many candidates each method scores higher, whether BFS and DFS group pixels identically, and traversal counts and median runtime. Its final section lists the mean spatial score each method produces and how many candidate pixels differ from local scoring; it does not report detection metrics. BFS remains the default Spatial Agent method. Set `spatial.method` to `bfs`, `dfs`, or `neighborhood` in `config.json` to change it.
+
+Local and component scores use different scales. Local scores can saturate quickly, while component scores rise gradually with region size, so a large score difference may still change only a few thresholded verdicts.
 
 ## Experiments and evaluation
 
