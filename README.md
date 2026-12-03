@@ -13,6 +13,7 @@ The project uses classical signal-processing methods and explicit decision rules
 - Evidence baselines, agent ablations, controlled noise experiments, metrics, plots, and reports.
 - Graph algorithms for connected change regions and BFS/DFS component comparison.
 - An opt-in Spatial Method Comparison for local-neighbourhood versus BFS/DFS component scoring, including score, grouping, and traversal comparisons.
+- A Keywords tab that explains the verdict, the detective settings, and the main terms.
 
 ## Quick start
 
@@ -161,6 +162,16 @@ spectral-forensics/
 ## Configuration and reproducibility
 
 Set evidence thresholds, enabled agents, random seeds, and experiment parameters in `config.json`. The `config.py` defaults are used when a setting is omitted. Evaluation labels are not used to tune the pipeline automatically; document any manual parameter changes when reporting results.
+
+### Detective settings
+
+Three sidebar controls move the decision boundary:
+
+- **Genuine-change threshold (G)** — applied by the Decision Agent. High: stricter, fewer false alarms, lower recall. Low: looser, more detections and false alarms. At 0, every non-noise, non-conflicted candidate becomes genuine change. G is built from the enabled Spectral, Wavelet, Temporal, Spatial, and Noise evidence.
+- **Noise-suspicion threshold (N)** — the Noise Agent computes N; the Decision Agent applies it together with the Spatial Agent's strong-spatial guard. High: fewer pixels rejected as noise. Low: more real changes suppressed. At 0, every candidate with weak spatial support is noise-suspected.
+- **Candidate sensitivity (k sigma)** — the Spectral Agent marks candidates where CVA is at least the scene mean plus k standard deviations; the Decision Agent can only label candidates. High: fewer candidates and lower recall. Low: more candidates, false alarms, and runtime. At 0, the threshold is the scene mean. Spatial components use a separate `spatial.change_k` (default 1.0).
+
+`count_uncertain_as_change` is an evaluation switch, not an agent setting: it includes uncertain verdicts in the binary metrics without changing the verdict map.
 
 ## Limitations
 

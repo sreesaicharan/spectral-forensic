@@ -398,7 +398,7 @@ if result is not None and st.session_state.get("scene_key") != (source_key, int(
     st.info("The scene or seed changed. Launch the investigation again to refresh results.")
 
 tab_scene, tab_board, tab_verdict, tab_spatial, tab_lab, tab_explain = st.tabs(
-    ["The scene", "Agent board", "Verdict", "Spatial comparison", "Experiment lab", "Explain it simply"]
+    ["The scene", "Agent board", "Verdict", "Spatial comparison", "Experiment lab", "Keywords"]
 )
 
 # ------------------------------------------------------------------ scene
@@ -795,6 +795,63 @@ with tab_explain:
             f'<div><div class="title">{title}</div><div class="text">{text}</div></div></div>',
             unsafe_allow_html=True,
         )
+    st.markdown("### Settings that change the verdict")
+    st.write("These sidebar controls move the decision boundaries. The values are proposed starting points, "
+             "not tuned parameters, so the direction of each effect matters more than the exact number.")
+
+    st.markdown("#### Genuine-change threshold (G)")
+    st.write("The Decision Agent combines the evidence into a support score G for every candidate. A candidate "
+             "is called genuine change when G reaches this value and the agents do not strongly disagree.")
+    st.markdown(
+        "- **High (for example 0.8):** only very strong, agreed evidence counts as change. Fewer false "
+        "alarms, but more real changes fall into *uncertain* or *no change* (lower recall).\n"
+        "- **Low (for example 0.1):** weak evidence is enough. More changes are reported, but more "
+        "unchanged pixels are flagged too (lower precision).\n"
+        "- **0:** every candidate that is not noise-suspected and not in conflict becomes genuine change; "
+        "the middle *uncertain* band stops protecting weak candidates.\n"
+        "- **Agents involved:** only the Decision Agent applies the threshold, but G is built from Spectral "
+        "(0.30), Wavelet (0.20), Temporal (0.20), Spatial (0.20) and Noise (0.10), renormalised over "
+        "whichever agents are enabled."
+    )
+
+    st.markdown("#### Noise-suspicion threshold (N)")
+    st.write("The Noise Agent scores how much a candidate resembles a disturbance (0 = clean, 1 = very "
+             "suspicious). The Decision Agent marks it noise-suspected when N reaches this value **and** "
+             "spatial support is weak (below the strong-spatial guard, 0.50).")
+    st.markdown(
+        "- **High (for example 0.9):** only very suspicious pixels are rejected as noise. More changes are "
+        "kept, including some disturbances (more false alarms).\n"
+        "- **Low (for example 0.1):** many candidates are rejected as noise. Fewer false alarms, but some "
+        "real changes are suppressed (lower recall).\n"
+        "- **0:** every candidate with weak spatial support is noise-suspected, because N is always at "
+        "least 0; most candidates then leave the genuine-change class.\n"
+        "- **Agents involved:** the Noise Agent computes N from isolation (Spatial), fine-scale share "
+        "(Wavelet), local inconsistency (CVA), and weak spectral support (Spectral). The Decision Agent "
+        "applies the threshold and the Spatial Agent's strong-spatial guard."
+    )
+
+    st.markdown("#### Candidate sensitivity (k sigma)")
+    st.write("Only candidates can receive a non-zero verdict. The Spectral Agent marks a pixel as a candidate "
+             "when its CVA change is at least the scene mean plus k standard deviations. Every other pixel "
+             "stays *no change*.")
+    st.markdown(
+        "- **High (for example 3.0):** only extreme changes become candidates. Precision rises, but subtle "
+        "changes are missed (lower recall, more false negatives).\n"
+        "- **Low (for example 0.2):** almost everything becomes a candidate. Recall rises, but false alarms "
+        "and runtime rise with it.\n"
+        "- **0:** the threshold is the scene mean, so roughly the brighter half of the change distribution "
+        "is admitted. That is a deliberately loose setting and usually produces many false alarms.\n"
+        "- **Agents involved:** the Spectral Agent builds the candidate mask; the Decision Agent uses it to "
+        "restrict every verdict. Spatial components use a separate `spatial.change_k` (default 1.0), so this "
+        "slider does not change them. If the Spectral Agent is disabled, the Decision Agent falls back to "
+        "treating every valid pixel as a candidate."
+    )
+
+    st.markdown("#### Count 'uncertain' as change")
+    st.write("This is an evaluation switch, not an agent setting: it includes verdict 3 in the binary change "
+             "map used for precision, recall and F1. It does not alter the verdict map itself. The evaluation "
+             "module applies it, so no agent's behaviour changes.")
+
     st.markdown("### Words you will hear")
     glossary = pd.DataFrame([
         ("Hyperspectral image", "A picture with many narrow colour bands, not just red, green and blue."),
